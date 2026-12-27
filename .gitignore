@@ -7,3 +7,5 @@ vcpkg_installed/
 
 *.sarc
 *.exe
+
+.DS_Store
