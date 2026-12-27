@@ -9,3 +9,4 @@ vcpkg_installed/
 *.exe
 
 .DS_Store
+*/.DS_Store
