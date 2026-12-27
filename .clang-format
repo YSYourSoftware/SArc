@@ -14,7 +14,7 @@ AllowShortIfStatementsOnASingleLine: AllIfsAndElse
 AllowShortLoopsOnASingleLine: true
 AlwaysBreakAfterDefinitionReturnType: None
 AlwaysBreakTemplateDeclarations: No
-BraceWrapping: 
+BraceWrapping:
   AfterCaseLabel: false
   AfterClass: false
   AfterControlStatement: false
@@ -39,9 +39,9 @@ CompactNamespaces: true
 ConstructorInitializerAllOnOneLineOrOnePerLine: false
 EmptyLineBeforeAccessModifier: Never
 IncludeCategories:
-  - Regex: '^".*'
-    Priority: 1
   - Regex: '^<.*'
+    Priority: 1
+  - Regex: '^".*'
     Priority: 2
   - Regex: '.*'
     Priority: 3
@@ -59,4 +59,5 @@ SpacesInCStyleCastParentheses: false
 SpacesInParentheses: false
 TabWidth: 4
 UseTab: Always
+AllowShortFunctionsOnASingleLine: Empty
 ...

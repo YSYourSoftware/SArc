@@ -2,24 +2,24 @@
 
 #include <crc.h>
 #include <lz4.h>
-#include <openssl/aes.h>
 #include <openssl/evp.h>
 #include <openssl/rand.h>
 #include <openssl/sha.h>
 
+#include <algorithm>
 #include <fstream>
 #include <iostream>
 #include <ranges>
 
 #ifdef SARC_USE_IPP
-#include <LzmaLib.h>
 #include <ipp.h>
 #elifdef SARC_USE_AAC
-#include <Accelerate/Accelerate.h>
+#include <compression.h>
 #else
-#include <LzmaLib.h>
 #include <lz4hc.h>
 #endif
+
+#include <LzmaLib.h>
 
 using namespace SArc;
 
@@ -111,9 +111,6 @@ file_block_map_t helpers::auto_mappings(std::vector<std::string> files, const st
 bytes_t helpers::lzma_compress(const byte_span_const_t &data, const uint8_t level) {
 	size_t compressed_size = data.size() + data.size() / 3 + 128;
 
-#ifdef SARC_USE_AAC
-	// Apple Accelerate (https://developer.apple.com/documentation/compression/compression_lzma?language=objc)
-#else
 	uint8_t props[LZMA_PROPS_SIZE];
 	size_t props_size = LZMA_PROPS_SIZE;
 
@@ -144,7 +141,6 @@ bytes_t helpers::lzma_compress(const byte_span_const_t &data, const uint8_t leve
 	std::memcpy(compressed.data(), props, props_size);
 
 	return compressed;
-#endif
 }
 
 bytes_t helpers::lzma_decompress(const byte_span_const_t &data, const size_t decompressed_size) {
@@ -153,9 +149,6 @@ bytes_t helpers::lzma_decompress(const byte_span_const_t &data, const size_t dec
 
 	bytes_t decompressed(dc_size);
 
-#ifdef SARC_USE_AAC
-// https://developer.apple.com/documentation/compression/compression_decode_buffer(_:_:_:_:_:_:)?language=objc
-#else
 	const int result = LzmaUncompress(reinterpret_cast<Byte *>(decompressed.data()), &dc_size,
 									  reinterpret_cast<const Byte *>(data.data() + LZMA_PROPS_SIZE), &c_size,
 									  reinterpret_cast<const Byte *>(data.data()), LZMA_PROPS_SIZE);
@@ -165,7 +158,7 @@ bytes_t helpers::lzma_decompress(const byte_span_const_t &data, const size_t dec
 	if (result == SZ_ERROR_UNSUPPORTED) throw std::invalid_argument("LZMA: Unsupported properties");
 	if (result == SZ_ERROR_INPUT_EOF) throw memory_error("LZMA: Input vector too small");
 	if (result != SZ_OK) throw std::runtime_error("LZMA: Unknown error in decompression");
-#endif
+
 	return decompressed;
 }
 
@@ -178,7 +171,9 @@ namespace SArc::helpers {
 			SARC_RUNTIME_ASSERT(data, std::runtime_error, "IPP allocation failed");
 		}
 
-		~IPPMemoryAutoFree() { ippsFree(data); }
+		~IPPMemoryAutoFree() {
+			ippsFree(data);
+		}
 
 		uint8_t *data;
 	};
@@ -195,7 +190,7 @@ bytes_t helpers::lz4_compress(const byte_span_const_t &data, const uint8_t level
 		SARC_IPP_CHECK(ippsEncodeLZ4HashTableGetSize_8u(&hash_table_size));
 
 		const IPPMemoryAutoFree hash_table{hash_table_size};
-		SARC_RUNTIME_ASSERT(hash_table.data, std::runtime_error, "Count not allocate LZ4 hash table for IPP");
+		SARC_RUNTIME_ASSERT(hash_table.data, std::runtime_error, "LZ4(IPP): Could not allocate hash table");
 		SARC_IPP_CHECK(ippsEncodeLZ4HashTableInit_8u(hash_table.data, data.size()));
 
 		int result_size = result.size();
@@ -228,7 +223,27 @@ bytes_t helpers::lz4_compress(const byte_span_const_t &data, const uint8_t level
 		result.shrink_to_fit();
 	}
 #elifdef SARC_USE_AAC
-	// Apple Accelerate stuff (https://developer.apple.com/documentation/compression/compression_lz4_raw?language=objc)
+	compression_stream stream;
+
+	SARC_RUNTIME_ASSERT(compression_stream_init(&stream, COMPRESSION_STREAM_ENCODE, COMPRESSION_LZ4_RAW) ==
+							COMPRESSION_STATUS_OK,
+						std::runtime_error, "LZ4(AAC): Failed to init compression stream");
+
+	std::array<uint8_t, 256> in_buffer;
+
+	stream.dst_ptr = reinterpret_cast<uint8_t *>(result.data());
+	stream.dst_size = result.size();
+
+	for (size_t i = 0; i < data.size() / 256; i++) {
+		stream.src_ptr = in_buffer.data();
+		stream.src_size = 256;
+
+		std::memcpy(in_buffer.data(), data.data() + i * 256, 256);
+		SARC_RUNTIME_ASSERT(compression_stream_process(&stream, 0) == COMPRESSION_STATUS_OK, std::runtime_error,
+							"LZ4(AAC): Failed to process compression stream");
+	}
+
+	// TODO
 #else
 	if (level < 5) {
 		const int32_t size = LZ4_compress_fast(reinterpret_cast<const uint8_t *>(data.data()),
@@ -362,7 +377,7 @@ static uint8_t hex_val(const char c) {
 sha256_hash_t helpers::hex_str_to_fingerprint(const std::string &hex) {
 	SARC_RUNTIME_ASSERT(hex.length() == 256 / 4, std::invalid_argument, "Hex string not 64 chars long");
 
-	sha256_hash_t out{};
+	sha256_hash_t out;
 
 	for (uint8_t i = 0; i < 20; i++) {
 		const uint8_t hi = hex_val(hex[2 * i]);
@@ -374,7 +389,7 @@ sha256_hash_t helpers::hex_str_to_fingerprint(const std::string &hex) {
 }
 
 std::string helpers::fingerprint_to_hex_str(const sha256_hash_t &fingerprint) {
-	static constexpr char hexmap[] = "0123456789ABCDEF";
+	static constexpr std::string_view HEX_MAP = "0123456789ABCDEF";
 
 	std::string out;
 	out.resize(256 / 4);
@@ -383,8 +398,8 @@ std::string helpers::fingerprint_to_hex_str(const sha256_hash_t &fingerprint) {
 
 	for (uint8_t i = 0; i < 128; i++) {
 		const std::byte b = src[i];
-		out[2 * i] = hexmap[static_cast<uint8_t>(b >> 4)];
-		out[2 * i + 1] = hexmap[static_cast<uint8_t>(b) & 0x0F];
+		out[2 * i] = HEX_MAP[static_cast<uint8_t>(b >> 4)];
+		out[2 * i + 1] = HEX_MAP[static_cast<uint8_t>(b) & 0x0F];
 	}
 
 	return out;
