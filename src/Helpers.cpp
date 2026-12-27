@@ -223,27 +223,16 @@ bytes_t helpers::lz4_compress(const byte_span_const_t &data, const uint8_t level
 		result.shrink_to_fit();
 	}
 #elifdef SARC_USE_AAC
-	compression_stream stream;
+	auto *scratch_buffer = new uint8_t[compression_encode_scratch_buffer_size(COMPRESSION_LZ4_RAW)];
+	const size_t compressed_size = compression_encode_buffer(reinterpret_cast<uint8_t *>(result.data()), result.size(),
+															 reinterpret_cast<const uint8_t *>(data.data()),
+															 data.size(), scratch_buffer, COMPRESSION_LZ4_RAW);
+	delete[] scratch_buffer;
 
-	SARC_RUNTIME_ASSERT(compression_stream_init(&stream, COMPRESSION_STREAM_ENCODE, COMPRESSION_LZ4_RAW) ==
-							COMPRESSION_STATUS_OK,
-						std::runtime_error, "LZ4(AAC): Failed to init compression stream");
+	SARC_RUNTIME_ASSERT(compressed_size != 0, std::runtime_error, "LZ4(AAC): Failed to compress buffer");
 
-	std::array<uint8_t, 256> in_buffer;
-
-	stream.dst_ptr = reinterpret_cast<uint8_t *>(result.data());
-	stream.dst_size = result.size();
-
-	for (size_t i = 0; i < data.size() / 256; i++) {
-		stream.src_ptr = in_buffer.data();
-		stream.src_size = 256;
-
-		std::memcpy(in_buffer.data(), data.data() + i * 256, 256);
-		SARC_RUNTIME_ASSERT(compression_stream_process(&stream, 0) == COMPRESSION_STATUS_OK, std::runtime_error,
-							"LZ4(AAC): Failed to process compression stream");
-	}
-
-	// TODO
+	result.resize(compressed_size);
+	result.shrink_to_fit();
 #else
 	if (level < 5) {
 		const int32_t size = LZ4_compress_fast(reinterpret_cast<const uint8_t *>(data.data()),
@@ -271,14 +260,26 @@ bytes_t helpers::lz4_decompress(const byte_span_const_t &data, const size_t deco
 	result.resize(decompressed_size);
 
 #ifdef SARC_USE_IPP
-	int result_size = decompressed_size;
+	int actual_size = decompressed_size;
 	ippsDecodeLZ4_8u(reinterpret_cast<const uint8_t *>(data.data()), data.size(),
-					 reinterpret_cast<uint8_t *>(result.data()), &result_size);
+					 reinterpret_cast<uint8_t *>(result.data()), &actual_size);
 
-	result.resize(result_size);
+	SARC_RUNTIME_ASSERT(actual_size == decompressed_size, std::runtime_error,
+						std::format("LZ4(IPP): Decompressed size not equal to expected: got {}, expected {}",
+									actual_size, decompressed_size));
+
+	result.resize(actual_size);
 	result.shrink_to_fit();
 #elifdef SARC_USE_AAC
-	// https://developer.apple.com/documentation/compression/compression_decode_buffer(_:_:_:_:_:_:)?language=objc
+	auto *scratch_buffer = new uint8_t[compression_decode_scratch_buffer_size(COMPRESSION_LZ4_RAW)];
+	const size_t actual_size = compression_decode_buffer(reinterpret_cast<uint8_t *>(result.data()), decompressed_size,
+														 reinterpret_cast<const uint8_t *>(data.data()), data.size(),
+														 scratch_buffer, COMPRESSION_LZ4_RAW);
+	delete[] scratch_buffer;
+
+	SARC_RUNTIME_ASSERT(actual_size == decompressed_size, std::runtime_error,
+						std::format("LZ4(AAC): Decompressed size not equal to expected: got {}, expected {}",
+									actual_size, decompressed_size));
 #else
 	SARC_RUNTIME_ASSERT(LZ4_decompress_safe(reinterpret_cast<const char *>(data.data()),
 											reinterpret_cast<char *>(result.data()), data.size(),
