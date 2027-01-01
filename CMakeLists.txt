@@ -8,8 +8,6 @@ if (APPLE)
                 OUTPUT_STRIP_TRAILING_WHITESPACE
         )
     endif ()
-    set(CMAKE_OSX_ARCHITECTURES "arm64" CACHE STRING "" FORCE)
-    set(CMAKE_OSX_DEPLOYMENT_TARGET "27.0" CACHE STRING "" FORCE)
 endif ()
 
 project(SArcHelpers
@@ -17,6 +15,19 @@ project(SArcHelpers
         DESCRIPTION "JUST SArc Helpers"
         LANGUAGES CXX C
 )
+
+set(CMAKE_C_VISIBILITY_PRESET hidden)
+set(CMAKE_CXX_VISIBILITY_PRESET hidden)
+set(CMAKE_VISIBILITY_INLINES_HIDDEN ON)
+
+set(CMAKE_CXX_STANDARD 23)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
+
+if (APPLE)
+    set(CMAKE_OSX_ARCHITECTURES "arm64" CACHE STRING "" FORCE)
+    set(CMAKE_OSX_DEPLOYMENT_TARGET "27.0" CACHE STRING "" FORCE)
+endif ()
 
 add_library(SArcHelpers STATIC)
 target_include_directories(SArcHelpers PUBLIC include)
